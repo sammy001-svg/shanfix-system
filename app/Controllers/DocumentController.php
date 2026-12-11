@@ -367,6 +367,24 @@ class DocumentController extends Controller
         $emailOn = Settings::bool('smtp_enabled');
         $smsOn   = Settings::bool('sms_enabled');
 
+        // Everyone this document would be sent to, worked out by the same
+        // code that queues it. The send panel used to read the one address
+        // on the client row, which since clients gained a contact list
+        // would have understated — and, for a client whose only address is
+        // on that list, refused a send that would in fact have worked.
+        $recipients = [
+            'email' => \App\Services\Contacts::emails(
+                (int) $doc['client_id'],
+                (string) ($doc['client_email'] ?? ''),
+                (string) ($doc['client_contact'] ?? '')
+            ),
+            'phone' => \App\Services\Contacts::phones(
+                (int) $doc['client_id'],
+                (string) ($doc['client_phone'] ?? ''),
+                (string) ($doc['client_contact'] ?? '')
+            ),
+        ];
+
         // Only mint a share link for documents that have actually been issued.
         $publicLink = null;
         if ($doc['status'] !== 'draft') {
@@ -399,6 +417,7 @@ class DocumentController extends Controller
             'stkEnabled'  => Settings::bool('kopokopo_enabled'),
             'emailOn'     => $emailOn,
             'smsOn'       => $smsOn,
+            'recipients'  => $recipients,
             'messagingOn' => $emailOn || $smsOn,
             'publicLink'  => $publicLink,
             'approvalPending' => DocumentApproval::isPending($doc),

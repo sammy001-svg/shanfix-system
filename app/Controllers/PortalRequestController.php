@@ -212,6 +212,9 @@ class PortalRequestController extends Controller
         $digits = preg_replace('/\D/', '', (string) $row['phone']);
         $tail   = $digits !== '' ? substr($digits, -9) : '~none~';
 
+        // The contact list counts as much as the client row does. Somebody
+        // asking for portal access from the number we have down as "Stores"
+        // is still that client, and before this they looked like a stranger.
         return Database::all(
             "SELECT id, name, client_code, email, phone, alt_phone
                FROM clients
@@ -221,12 +224,19 @@ class PortalRequestController extends Controller
                    OR REPLACE(REPLACE(REPLACE(IFNULL(alt_phone,''), ' ', ''), '+', ''), '-', '') LIKE :tail2
                    OR name LIKE :name
                    OR contact_person LIKE :name2
+                   OR EXISTS (
+                        SELECT 1 FROM client_contacts cc
+                         WHERE cc.client_id = clients.id
+                           AND cc.kind = 'phone'
+                           AND REPLACE(REPLACE(REPLACE(cc.value, ' ', ''), '+', ''), '-', '') LIKE :tail3
+                      )
                 )
            ORDER BY name
               LIMIT 8",
             [
                 'tail'  => '%' . $tail,
                 'tail2' => '%' . $tail,
+                'tail3' => '%' . $tail,
                 'name'  => '%' . $row['full_name'] . '%',
                 'name2' => '%' . $row['full_name'] . '%',
             ]
@@ -244,6 +254,17 @@ class PortalRequestController extends Controller
 
         foreach (['phone', 'alt_phone'] as $field) {
             $held = substr(preg_replace('/\D/', '', (string) ($client[$field] ?? '')), -9);
+
+            if ($held !== '' && hash_equals($held, $wanted)) {
+                return true;
+            }
+        }
+
+        // Then every number on their contact list, compared the same way.
+        // Every row, not only the ones we notify: a number we were told not
+        // to text is still a number that identifies them.
+        foreach (\App\Services\Contacts::ofKind((int) ($client['id'] ?? 0), 'phone') as $one) {
+            $held = substr(preg_replace('/\D/', '', $one['value']), -9);
 
             if ($held !== '' && hash_equals($held, $wanted)) {
                 return true;

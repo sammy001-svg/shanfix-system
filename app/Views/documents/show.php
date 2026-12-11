@@ -610,6 +610,17 @@ $paidPct = $total > 0 ? min(100, ($paid / $total) * 100) : 0;
         <button class="modal__close" type="button" data-modal-close aria-label="Close"><?= icon('x') ?></button>
       </div>
 
+      <?php
+        // Everyone on the client's record, not just the address on the
+        // client row: a client whose accounts address is the only one we
+        // hold can still be sent to, and a client with four addresses is
+        // told so before the operator presses the button.
+        $sendTo    = $recipients ?? ['email' => [], 'phone' => []];
+        $toEmails  = $sendTo['email'] ?? [];
+        $toPhones  = $sendTo['phone'] ?? [];
+        $canEmail  = $toEmails !== [] && ($emailOn ?? false);
+        $canSms    = $toPhones !== [] && ($smsOn ?? false);
+      ?>
       <div class="modal__body">
         <p class="text-sm text-muted mb-16">
           The client receives the <?= e(strtolower($meta['label'])) ?> in the message body, plus a
@@ -617,18 +628,18 @@ $paidPct = $total > 0 ? min(100, ($paid / $total) * 100) : 0;
         </p>
 
         <div class="field mb-12">
-          <label class="check <?= $doc['client_email'] ? '' : 'text-muted' ?>">
+          <label class="check <?= $toEmails !== [] ? '' : 'text-muted' ?>">
             <input type="checkbox" name="channels[]" value="email"
-                   <?= $doc['client_email'] && ($emailOn ?? false) ? 'checked' : 'disabled' ?>>
+                   <?= $canEmail ? 'checked' : 'disabled' ?>>
             <span class="check__text">
               <strong>Email</strong>
               <span>
                 <?php if (!($emailOn ?? false)): ?>
                   Email is switched off in Settings.
-                <?php elseif ($doc['client_email']): ?>
-                  <?= e($doc['client_email']) ?>
-                <?php else: ?>
+                <?php elseif ($toEmails === []): ?>
                   No email address on file for this client.
+                <?php else: ?>
+                  <?= e(implode(', ', array_column($toEmails, 'value'))) ?>
                 <?php endif; ?>
               </span>
             </span>
@@ -636,25 +647,36 @@ $paidPct = $total > 0 ? min(100, ($paid / $total) * 100) : 0;
         </div>
 
         <div class="field">
-          <label class="check <?= $doc['client_phone'] ? '' : 'text-muted' ?>">
+          <label class="check <?= $toPhones !== [] ? '' : 'text-muted' ?>">
             <input type="checkbox" name="channels[]" value="sms"
-                   <?= $doc['client_phone'] && ($smsOn ?? false) ? '' : 'disabled' ?>>
+                   <?= $canSms ? '' : 'disabled' ?>>
             <span class="check__text">
               <strong>SMS</strong>
               <span>
                 <?php if (!($smsOn ?? false)): ?>
                   SMS is switched off in Settings.
-                <?php elseif ($doc['client_phone']): ?>
-                  <?= e($doc['client_phone']) ?> — uses SMS credit
-                <?php else: ?>
+                <?php elseif ($toPhones === []): ?>
                   No phone number on file for this client.
+                <?php else: ?>
+                  <?= e(implode(', ', array_column($toPhones, 'value'))) ?>
+                  — <?= count($toPhones) === 1
+                        ? 'uses SMS credit'
+                        : count($toPhones) . ' texts, ' . count($toPhones) . '&times; the credit' ?>
                 <?php endif; ?>
               </span>
             </span>
           </label>
         </div>
 
-        <?php if (!$doc['client_email'] && !$doc['client_phone']): ?>
+        <?php if (count($toEmails) + count($toPhones) > 1): ?>
+          <p class="text-xs text-muted mt-12 mb-0">
+            <?= icon('users') ?>
+            Everyone listed gets their own copy.
+            <a href="<?= url('/clients/' . $doc['client_id'] . '/edit#contacts-wrap') ?>">Change who</a>.
+          </p>
+        <?php endif; ?>
+
+        <?php if ($toEmails === [] && $toPhones === []): ?>
           <div class="alert alert--warning mt-16 mb-0">
             <?= icon('alert-triangle') ?>
             <div class="alert__body">
@@ -668,7 +690,7 @@ $paidPct = $total > 0 ? min(100, ($paid / $total) * 100) : 0;
       <div class="modal__foot">
         <button class="btn btn--ghost" type="button" data-modal-close>Cancel</button>
         <button class="btn btn--primary" type="submit"
-                <?= (!$doc['client_email'] && !$doc['client_phone']) ? 'disabled' : '' ?>>
+                <?= (!$canEmail && !$canSms) ? 'disabled' : '' ?>>
           <?= icon('send') ?> Send now
         </button>
       </div>

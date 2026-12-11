@@ -547,9 +547,6 @@ $docPath = static fn(string $type): string => match ($type) {
               <a href="tel:<?= e($client['phone']) ?>"><?= e($client['phone']) ?></a>
             <?php else: ?>—<?php endif; ?>
           </dd>
-          <?php if ($client['alt_phone']): ?>
-            <dt>Alt. phone</dt><dd><?= e($client['alt_phone']) ?></dd>
-          <?php endif; ?>
           <dt>Email</dt>
           <dd>
             <?php if ($client['email']): ?>
@@ -572,6 +569,90 @@ $docPath = static fn(string $type): string => match ($type) {
           <dt>Registered</dt><dd><?= e(fdate($client['created_at'])) ?></dd>
           <dt>Added by</dt><dd><?= e($client['created_by_name'] ?: 'System') ?></dd>
         </dl>
+      </div>
+    </div>
+
+    <?php // What a quotation, an invoice, a statement or a job update
+          // actually goes to. Worked out by the same code that queues them,
+          // so this cannot say one thing while the queue does another. ?>
+    <?php
+      $sendEmails = $recipients['email'] ?? [];
+      $sendPhones = $recipients['phone'] ?? [];
+
+      // On the record but deliberately left out of the sending.
+      $muted = array_values(array_filter(
+          $contacts ?? [],
+          static fn(array $c) => (int) ($c['notify'] ?? 1) === 0
+      ));
+    ?>
+    <div class="card">
+      <div class="card__head">
+        <div>
+          <div class="card__title">Notifications go to</div>
+          <div class="card__sub">
+            <?= count($sendEmails) ?> email<?= count($sendEmails) === 1 ? '' : 's' ?>,
+            <?= count($sendPhones) ?> number<?= count($sendPhones) === 1 ? '' : 's' ?>
+          </div>
+        </div>
+        <?php if (can('clients.manage')): ?>
+          <div class="card__actions">
+            <a class="btn btn--ghost btn--sm" href="<?= url('/clients/' . $client['id'] . '/edit#contacts-wrap') ?>">
+              <?= icon('edit') ?> Manage
+            </a>
+          </div>
+        <?php endif; ?>
+      </div>
+      <div class="card__body">
+        <?php if ($sendEmails === [] && $sendPhones === []): ?>
+          <p class="text-sm text-muted mb-0">
+            No email address or phone number on file, so nothing can be sent to
+            this client at all.
+          </p>
+        <?php else: ?>
+          <ul class="recipient-list">
+            <?php foreach ($sendEmails as $one): ?>
+              <li>
+                <span class="recipient-list__icon"><?= icon('mail') ?></span>
+                <span class="recipient-list__value">
+                  <a href="mailto:<?= e($one['value']) ?>"><?= e($one['value']) ?></a>
+                </span>
+                <?php if ($one['name'] !== '' || $one['label'] !== ''): ?>
+                  <span class="recipient-list__who">
+                    <?= e(trim($one['name'] . ($one['label'] !== '' ? ' · ' . $one['label'] : ''), ' ·')) ?>
+                  </span>
+                <?php endif; ?>
+              </li>
+            <?php endforeach; ?>
+            <?php foreach ($sendPhones as $one): ?>
+              <li>
+                <span class="recipient-list__icon"><?= icon('phone') ?></span>
+                <span class="recipient-list__value">
+                  <a href="tel:<?= e($one['value']) ?>"><?= e($one['value']) ?></a>
+                </span>
+                <?php if ($one['name'] !== '' || $one['label'] !== ''): ?>
+                  <span class="recipient-list__who">
+                    <?= e(trim($one['name'] . ($one['label'] !== '' ? ' · ' . $one['label'] : ''), ' ·')) ?>
+                  </span>
+                <?php endif; ?>
+              </li>
+            <?php endforeach; ?>
+          </ul>
+
+          <?php if (count($sendPhones) > 1): ?>
+            <p class="text-xs text-muted mt-8 mb-0">
+              <?= icon('info') ?>
+              Each text is billed separately, so an SMS notification to this
+              client costs <?= count($sendPhones) ?>&times; a single message.
+            </p>
+          <?php endif; ?>
+        <?php endif; ?>
+
+        <?php if ($muted !== []): ?>
+          <p class="text-xs text-muted mt-8 mb-0">
+            On file but not notified:
+            <?= e(implode(', ', array_column($muted, 'value'))) ?>
+          </p>
+        <?php endif; ?>
       </div>
     </div>
 

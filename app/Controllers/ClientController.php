@@ -12,6 +12,7 @@ use App\Core\Response;
 use App\Core\Session;
 use App\Core\Settings;
 use App\Core\Validator;
+use App\Services\Contacts;
 use App\Services\Notifier;
 use App\Services\Statement;
 
@@ -28,8 +29,15 @@ class ClientController extends Controller
         $params = [];
 
         if ($search !== '') {
-            $where[] = '(c.name LIKE :q OR c.email LIKE :q2 OR c.phone LIKE :q3 OR c.client_code LIKE :q4 OR c.contact_person LIKE :q5)';
-            $params['q'] = $params['q2'] = $params['q3'] = $params['q4'] = $params['q5'] = '%' . $search . '%';
+            // The extra contacts are searched too. A client whose accounts
+            // address is the only one anybody in the office remembers was
+            // otherwise unfindable by it.
+            $where[] = '(c.name LIKE :q OR c.email LIKE :q2 OR c.phone LIKE :q3 '
+                     . 'OR c.client_code LIKE :q4 OR c.contact_person LIKE :q5 '
+                     . 'OR EXISTS (SELECT 1 FROM client_contacts cc '
+                     . '            WHERE cc.client_id = c.id AND cc.value LIKE :q6))';
+            $params['q'] = $params['q2'] = $params['q3'] = $params['q4']
+                = $params['q5'] = $params['q6'] = '%' . $search . '%';
         }
 
         if (in_array($status, ['active', 'inactive'], true)) {
@@ -103,6 +111,7 @@ class ClientController extends Controller
         $this->view('clients/form', [
             'title'    => 'New Client',
             'client'   => null,
+            'contacts' => [],
             'partners' => $this->activePartners(),
         ]);
     }
@@ -117,10 +126,21 @@ class ClientController extends Controller
 
         $id = Database::insert('clients', $data);
 
+        $contacts = Contacts::parse($request->array('contacts'))['rows'];
+        Contacts::save($id, $contacts);
+
         $this->applyPartner($request, $id);
 
-        ActivityLog::record('client_created', 'client', $id, 'Registered client ' . $data['name']);
-        Session::success($data['name'] . ' has been registered as a client.');
+        ActivityLog::record(
+            'client_created',
+            'client',
+            $id,
+            'Registered client ' . $data['name'] . ' (' . Contacts::summarise($contacts) . ')'
+        );
+        Session::success(
+            $data['name'] . ' has been registered as a client.'
+            . ($contacts !== [] ? ' Notifications will go to every contact on file.' : '')
+        );
         Response::to('/clients/' . $id);
     }
 
@@ -178,6 +198,23 @@ class ClientController extends Controller
         $data = [
             'title'         => $client['name'],
             'client'        => $client,
+            'contacts'      => Contacts::forClient((int) $client['id']),
+
+            // Exactly who a quotation or an invoice would reach, worked out
+            // the same way Notifier works it out, so the profile cannot
+            // claim one thing while the queue does another.
+            'recipients'    => [
+                'email' => Contacts::emails(
+                    (int) $client['id'],
+                    (string) ($client['email'] ?? ''),
+                    (string) ($client['contact_person'] ?? '')
+                ),
+                'phone' => Contacts::phones(
+                    (int) $client['id'],
+                    (string) ($client['phone'] ?? ''),
+                    (string) ($client['contact_person'] ?? '')
+                ),
+            ],
             'stats'         => $stats,
             'subscriptions' => $subscriptions,
             'renewalDue'    => \App\Services\Renewals::balanceForClient((int) $client['id']),
@@ -265,6 +302,7 @@ class ClientController extends Controller
         $this->view('clients/form', [
             'title'    => 'Edit ' . $client['name'],
             'client'   => $client,
+            'contacts' => Contacts::forClient((int) $client['id']),
             'partners' => $this->activePartners(),
         ]);
     }
@@ -278,9 +316,17 @@ class ClientController extends Controller
 
         Database::update('clients', $data, ['id' => $client['id']]);
 
+        $contacts = Contacts::parse($request->array('contacts'))['rows'];
+        Contacts::save((int) $client['id'], $contacts);
+
         $this->applyPartner($request, (int) $client['id']);
 
-        ActivityLog::record('client_updated', 'client', (int) $client['id'], 'Updated client ' . $data['name']);
+        ActivityLog::record(
+            'client_updated',
+            'client',
+            (int) $client['id'],
+            'Updated client ' . $data['name'] . ' (' . Contacts::summarise($contacts) . ')'
+        );
         Session::success('Client details updated.');
         Response::to('/clients/' . $client['id']);
     }
@@ -321,6 +367,12 @@ class ClientController extends Controller
         $rows = Database::all(
             "SELECT c.client_code, c.name, c.client_type, c.contact_person, c.email, c.phone,
                     c.kra_pin, c.city, c.status,
+                    (SELECT GROUP_CONCAT(cc.value ORDER BY cc.sort, cc.id SEPARATOR ' | ')
+                       FROM client_contacts cc
+                      WHERE cc.client_id = c.id AND cc.kind = 'email') AS other_emails,
+                    (SELECT GROUP_CONCAT(cc.value ORDER BY cc.sort, cc.id SEPARATOR ' | ')
+                       FROM client_contacts cc
+                      WHERE cc.client_id = c.id AND cc.kind = 'phone') AS other_phones,
                     COALESCE(SUM(CASE WHEN d.doc_type='invoice' AND d.status<>'cancelled' THEN d.total END),0) AS billed,
                     COALESCE(SUM(CASE WHEN d.doc_type='invoice' AND d.status NOT IN ('cancelled','paid') THEN d.balance END),0) AS outstanding
                FROM clients c
@@ -331,7 +383,9 @@ class ClientController extends Controller
 
         $out = array_map(static fn($r) => [
             $r['client_code'], $r['name'], $r['client_type'], $r['contact_person'] ?? '',
-            $r['email'] ?? '', $r['phone'] ?? '', $r['kra_pin'] ?? '', $r['city'] ?? '',
+            $r['email'] ?? '', $r['other_emails'] ?? '',
+            $r['phone'] ?? '', $r['other_phones'] ?? '',
+            $r['kra_pin'] ?? '', $r['city'] ?? '',
             $r['status'], $r['billed'], $r['outstanding'],
         ], $rows);
 
@@ -339,7 +393,8 @@ class ClientController extends Controller
 
         Response::csv(
             'shanfix-clients-' . date('Y-m-d') . '.csv',
-            ['Code', 'Name', 'Type', 'Contact Person', 'Email', 'Phone', 'KRA PIN', 'City', 'Status', 'Total Billed', 'Outstanding'],
+            ['Code', 'Name', 'Type', 'Contact Person', 'Email', 'Other Emails',
+             'Phone', 'Other Phones', 'KRA PIN', 'City', 'Status', 'Total Billed', 'Outstanding'],
             $out
         );
     }
@@ -361,9 +416,19 @@ class ClientController extends Controller
           ->min('credit_limit', 0, 'Credit limit')
           ->in('status', ['active', 'inactive'], 'Status');
 
-        // A client needs at least one way to be contacted.
-        if (!$request->input('email') && !$request->input('phone')) {
+        // A client needs at least one way to be contacted. An extra contact
+        // counts: a company that deals with us entirely through its accounts
+        // address has given us a way to reach it.
+        $contacts = Contacts::parse($request->array('contacts'));
+
+        if (!$request->input('email') && !$request->input('phone') && $contacts['rows'] === []) {
             $v->custom('phone', false, 'Provide at least a phone number or an email address.');
+        }
+
+        // Bad extra contacts are refused rather than quietly dropped —
+        // an address that was mistyped is one the client never hears on.
+        foreach ($contacts['errors'] as $message) {
+            $v->custom('contacts', false, $message);
         }
 
         if ($v->fails()) {

@@ -957,6 +957,72 @@ fieldset:last-of-type { margin-bottom: 0; }
 .row-form .field { margin-bottom: 0; }
 .row-form .flex-1 { flex: 1; min-width: 180px; }
 
+/* Who a client's messages actually go to, on their profile. Read down the
+   column of addresses first; whose each one is sits beside it, quieter. */
+.recipient-list { list-style: none; margin: 0; padding: 0; }
+.recipient-list li {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 6px 0;
+  border-bottom: 1px dashed var(--border);
+  font-size: 12.5px;
+  min-width: 0;
+}
+.recipient-list li:first-child { padding-top: 0; }
+.recipient-list li:last-child  { border-bottom: 0; padding-bottom: 0; }
+.recipient-list__icon { color: var(--slate-500); display: inline-flex; flex: 0 0 auto; }
+.recipient-list__icon svg { width: 14px; height: 14px; }
+.recipient-list__value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.recipient-list__who {
+  margin-left: auto;
+  color: var(--slate-500);
+  font-size: 11.5px;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+/* A client's other addresses and numbers, one per line: what it is, the
+   address itself, whose it is, what it is for, and whether we send to it.
+   The value takes the slack because it is the longest thing on the line. */
+.contact-row {
+  display: grid;
+  grid-template-columns: 96px minmax(0, 2fr) minmax(0, 1.3fr) minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 0;
+  border-bottom: 1px dashed var(--border);
+}
+.contact-row:first-child { padding-top: 0; }
+.contact-row:last-child  { border-bottom: 0; padding-bottom: 0; }
+.contact-row .field { margin-bottom: 0; }
+.contact-row .input, .contact-row .select { padding: 6px 9px; font-size: 12.5px; }
+.contact-row__notify { white-space: nowrap; font-size: 12px; align-items: center; }
+.contact-row__notify .check__text strong { font-weight: 550; }
+
+/* On a narrow screen the line becomes a block: the address on its own row
+   above the two things that describe it, which is the order it is read in. */
+@media (max-width: 900px) {
+  .contact-row {
+    grid-template-columns: 96px minmax(0, 1fr) auto;
+    row-gap: 6px;
+  }
+  .contact-row__value { grid-column: 2 / -1; }
+  .contact-row__notify { grid-column: 2; justify-self: start; }
+}
+
+/* A label that only a screen reader needs: the placeholder says the same
+   thing to everybody else, and there is no room on the line for both. */
+.label--sr {
+  position: absolute;
+  width: 1px; height: 1px;
+  padding: 0; margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* Inside a table cell there is no room for the full-height controls. */
 .row-form--tight { gap: 6px; flex-wrap: nowrap; }
 .row-form--tight .input { padding: 5px 9px; font-size: 12.5px; }

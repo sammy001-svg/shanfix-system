@@ -11,6 +11,18 @@ $val = static function (string $key, $fallback = '') use ($client) {
     }
     return $client[$key] ?? $fallback;
 };
+
+// The extra contacts, as rows to paint. What was just typed wins over what
+// is on file, so a save refused for one bad address does not throw away the
+// other three the operator entered with it.
+$posted = \App\Core\Session::old('contacts', null);
+
+$rows = is_array($posted)
+    ? array_values(array_filter(
+        array_map(static fn($r) => is_array($r) ? $r : [], $posted),
+        static fn(array $r) => trim((string) ($r['value'] ?? '')) !== ''
+      ))
+    : ($contacts ?? []);
 ?>
 
 <div class="page-head">
@@ -104,16 +116,10 @@ $val = static function (string $key, $fallback = '') use ($client) {
             </div>
 
             <div class="field">
-              <label class="label" for="alt_phone">Alternative phone</label>
-              <input class="input" id="alt_phone" name="alt_phone" value="<?= e($val('alt_phone')) ?>"
-                     maxlength="30" placeholder="Optional">
-              <?= error_for($errors ?? [], 'alt_phone') ?>
-            </div>
-
-            <div class="field">
               <label class="label" for="email">Email address</label>
               <input class="input <?= isset($errors['email']) ? 'has-error' : '' ?>" type="email" id="email" name="email"
                      value="<?= e($val('email')) ?>" maxlength="160" placeholder="accounts@client.co.ke">
+              <span class="field-hint">The one printed on their documents. More below.</span>
               <?= error_for($errors ?? [], 'email') ?>
             </div>
 
@@ -137,6 +143,91 @@ $val = static function (string $key, $fallback = '') use ($client) {
               <span class="field-hint">Only visible to your team — never printed on client documents.</span>
             </div>
           </div>
+        </div>
+      </div>
+
+      <?php // Everyone else at the client who should hear from us. The
+            // invoice goes to accounts, the quotation to whoever asked for
+            // it, the delivery text to the person at the gate — so each
+            // one of them gets their own copy rather than one of them
+            // being asked to forward it. ?>
+      <div class="card">
+        <div class="card__head">
+          <div>
+            <div class="card__title">Who else gets notified</div>
+            <div class="card__sub">
+              Quotations, invoices, statements and job updates go to the details
+              above <em>and</em> to everyone on this list.
+            </div>
+          </div>
+          <div class="card__actions">
+            <button class="btn btn--outline btn--sm" type="button" id="add-contact">
+              <?= icon('plus') ?> Add another
+            </button>
+          </div>
+        </div>
+        <div class="card__body">
+          <?php if (!empty($errors['contacts'])): ?>
+            <div class="alert alert--danger mb-16">
+              <?= icon('alert-triangle') ?>
+              <div class="alert__body">
+                <?php foreach ((array) $errors['contacts'] as $message): ?>
+                  <div><?= e($message) ?></div>
+                <?php endforeach; ?>
+              </div>
+            </div>
+          <?php endif; ?>
+
+          <div id="contacts-wrap">
+            <?php foreach ($rows as $i => $row): ?>
+              <?php
+                $kind   = ($row['kind'] ?? 'email') === 'phone' ? 'phone' : 'email';
+                $notify = !array_key_exists('notify', $row) || !empty($row['notify']);
+              ?>
+              <div class="contact-row" data-contact>
+                <div class="field">
+                  <label class="label label--sr">Kind</label>
+                  <select class="select" data-f="kind" name="contacts[<?= (int) $i ?>][kind]"
+                          aria-label="Email address or phone number">
+                    <option value="email" <?= $kind === 'email' ? 'selected' : '' ?>>Email</option>
+                    <option value="phone" <?= $kind === 'phone' ? 'selected' : '' ?>>Phone</option>
+                  </select>
+                </div>
+                <div class="field contact-row__value">
+                  <label class="label label--sr">Address or number</label>
+                  <input class="input" data-f="value" name="contacts[<?= (int) $i ?>][value]"
+                         value="<?= e((string) ($row['value'] ?? '')) ?>" maxlength="160"
+                         aria-label="Address or number"
+                         placeholder="<?= $kind === 'phone' ? '0712 345 678' : 'accounts@client.co.ke' ?>">
+                </div>
+                <div class="field">
+                  <label class="label label--sr">Whose it is</label>
+                  <input class="input" data-f="person" name="contacts[<?= (int) $i ?>][person]"
+                         value="<?= e((string) ($row['person'] ?? '')) ?>" maxlength="140"
+                         aria-label="Whose it is" placeholder="Name (optional)">
+                </div>
+                <div class="field">
+                  <label class="label label--sr">What it is for</label>
+                  <input class="input" data-f="label" name="contacts[<?= (int) $i ?>][label]"
+                         value="<?= e((string) ($row['label'] ?? '')) ?>" maxlength="60"
+                         aria-label="What it is for" placeholder="Accounts, Stores…">
+                </div>
+                <label class="check contact-row__notify" title="Uncheck to keep it on the record without sending to it">
+                  <input type="checkbox" data-f="notify" name="contacts[<?= (int) $i ?>][notify]"
+                         value="1" <?= $notify ? 'checked' : '' ?>>
+                  <span class="check__text"><strong>Notify</strong></span>
+                </label>
+                <button class="items-table__del" type="button" data-remove-contact
+                        aria-label="Remove this contact"><?= icon('trash') ?></button>
+              </div>
+            <?php endforeach; ?>
+          </div>
+
+          <p class="text-sm text-muted mb-0" id="contacts-empty"
+             <?= $rows !== [] ? 'hidden' : '' ?>>
+            Nobody else yet. Add the accounts address, the director's number —
+            whoever needs to see what we send.
+          </p>
         </div>
       </div>
     </div>
@@ -214,3 +305,97 @@ $val = static function (string $key, $fallback = '') use ($client) {
     </aside>
   </div>
 </form>
+
+<!-- Blank contact row, cloned when "Add another" is pressed -->
+<template id="contact-row-template">
+  <div class="contact-row" data-contact>
+    <div class="field">
+      <label class="label label--sr">Kind</label>
+      <select class="select" data-f="kind" aria-label="Email address or phone number">
+        <option value="email" selected>Email</option>
+        <option value="phone">Phone</option>
+      </select>
+    </div>
+    <div class="field contact-row__value">
+      <label class="label label--sr">Address or number</label>
+      <input class="input" data-f="value" maxlength="160" aria-label="Address or number"
+             placeholder="accounts@client.co.ke">
+    </div>
+    <div class="field">
+      <label class="label label--sr">Whose it is</label>
+      <input class="input" data-f="person" maxlength="140" aria-label="Whose it is"
+             placeholder="Name (optional)">
+    </div>
+    <div class="field">
+      <label class="label label--sr">What it is for</label>
+      <input class="input" data-f="label" maxlength="60" aria-label="What it is for"
+             placeholder="Accounts, Stores…">
+    </div>
+    <label class="check contact-row__notify" title="Uncheck to keep it on the record without sending to it">
+      <input type="checkbox" data-f="notify" value="1" checked>
+      <span class="check__text"><strong>Notify</strong></span>
+    </label>
+    <button class="items-table__del" type="button" data-remove-contact
+            aria-label="Remove this contact"><?= icon('trash') ?></button>
+  </div>
+</template>
+
+<?php // Adding and removing contacts. Names are rebuilt from scratch after
+      // every change, so a row removed from the middle does not leave a gap
+      // in the posted array for PHP to turn into a string key. ?>
+<script nonce="<?= e(csp_nonce()) ?>">
+(function () {
+  var wrap  = document.getElementById('contacts-wrap');
+  var add   = document.getElementById('add-contact');
+  var tpl   = document.getElementById('contact-row-template');
+  var empty = document.getElementById('contacts-empty');
+  if (!wrap || !add || !tpl) return;
+
+  var PLACEHOLDER = { email: 'accounts@client.co.ke', phone: '0712 345 678' };
+
+  function renumber() {
+    var rows = wrap.querySelectorAll('[data-contact]');
+
+    rows.forEach(function (row, i) {
+      row.querySelectorAll('[data-f]').forEach(function (field) {
+        field.name = 'contacts[' + i + '][' + field.getAttribute('data-f') + ']';
+      });
+    });
+
+    if (empty) empty.hidden = rows.length > 0;
+  }
+
+  // The hint in the box should say what kind of thing goes in it.
+  function retitle(row) {
+    var kind  = row.querySelector('[data-f="kind"]');
+    var value = row.querySelector('[data-f="value"]');
+    if (!kind || !value) return;
+    value.placeholder = PLACEHOLDER[kind.value] || '';
+    value.type = kind.value === 'phone' ? 'tel' : 'email';
+  }
+
+  add.addEventListener('click', function () {
+    var row = tpl.content.firstElementChild.cloneNode(true);
+    wrap.appendChild(row);
+    renumber();
+    var value = row.querySelector('[data-f="value"]');
+    if (value) value.focus();
+  });
+
+  wrap.addEventListener('click', function (e) {
+    var btn = e.target.closest('[data-remove-contact]');
+    if (!btn) return;
+    btn.closest('[data-contact]').remove();
+    renumber();
+  });
+
+  wrap.addEventListener('change', function (e) {
+    if (e.target.matches('[data-f="kind"]')) {
+      retitle(e.target.closest('[data-contact]'));
+    }
+  });
+
+  wrap.querySelectorAll('[data-contact]').forEach(retitle);
+  renumber();
+})();
+</script>

@@ -102,6 +102,18 @@ class Notifier
         'delivery_dispatched', 'delivery_confirmed',
     ];
 
+    /**
+     * Events that go to one recipient and no other, whatever else is on
+     * the client's record.
+     *
+     * A client may list four addresses and three numbers, and every
+     * invoice, quotation and delivery note should reach all of them. A
+     * verification code is the exception: it is a credential, and copying
+     * it to the whole accounts department hands everyone in it a way into
+     * somebody else's portal. So a code goes where it was asked for.
+     */
+    public const PRIVATE_EVENTS = ['client_otp', 'partner_code'];
+
     // -- Queueing ------------------------------------------------------
 
     /**
@@ -138,8 +150,10 @@ class Notifier
                 ? self::queueEmail($event, $context)
                 : self::queueSms($event, $context);
 
-            if ($result === true) {
-                $queued++;
+            // An int is how many recipients were queued on this channel —
+            // a client with three addresses on file queues three.
+            if (is_int($result)) {
+                $queued += $result;
             } elseif (is_string($result)) {
                 $skipped[] = $result;
             }
@@ -148,20 +162,27 @@ class Notifier
         return ['queued' => $queued, 'skipped' => $skipped];
     }
 
-    private static function queueEmail(string $event, array $context): true|string
+    /**
+     * Queue the email, once for every address the client should get it on.
+     *
+     * One row per recipient rather than one row with four addresses in it:
+     * a bounce then belongs to the address that bounced, a retry retries
+     * only that one, and the log answers "was it sent to accounts?" by
+     * naming accounts.
+     *
+     * @return int|string recipients queued, or why none were
+     */
+    private static function queueEmail(string $event, array $context): int|string
     {
         if (!Settings::bool('smtp_enabled')) {
             return 'Email is not enabled in Settings.';
         }
 
-        $to = trim((string) ($context['email'] ?? ''));
+        $to = self::recipients('email', $event, $context);
 
-        if ($to === '' || !filter_var($to, FILTER_VALIDATE_EMAIL)) {
+        if ($to === []) {
             return 'No valid email address on file for ' . ($context['client_name'] ?? 'this client') . '.';
         }
-
-        $subject = self::render(Settings::get("tpl_{$event}_subject", ucfirst($event)), $context);
-        $intro   = self::render(Settings::get("tpl_{$event}_intro", ''), $context);
 
         $company = Settings::company();
 
@@ -171,31 +192,61 @@ class Notifier
             ? self::absoluteUrl('/brand/logo')
             : '';
 
-        $html = View::capture('emails/document', [
-            'event'   => $event,
-            'intro'   => $intro,
-            'context' => $context,
-            'company' => $company,
-            'footer'  => Settings::get('email_footer_note', ''),
-        ], null);
+        $queued = 0;
 
-        Database::insert('notifications', [
-            'channel'        => 'email',
-            'event'          => $event,
-            'recipient'      => $to,
-            'recipient_name' => $context['contact_name'] ?? ($context['client_name'] ?? null),
-            'subject'        => mb_substr($subject, 0, 255),
-            'body'           => $html,
-            'entity_type'    => $context['entity_type'] ?? null,
-            'entity_id'      => $context['entity_id'] ?? null,
-            'client_id'      => $context['client_id'] ?? null,
-            'created_by'     => Auth::id(),
-        ]);
+        foreach ($to as $one) {
+            // Each copy is addressed to whoever that address belongs to, so
+            // the accounts clerk is not greeted by the managing director's
+            // first name. Where we were not told, the client's own contact
+            // name stands, exactly as before.
+            $ctx = $context;
 
-        return true;
+            if ($one['name'] !== '') {
+                $ctx['contact_name'] = self::firstName($one['name']);
+            }
+
+            $subject = self::render(Settings::get("tpl_{$event}_subject", ucfirst($event)), $ctx);
+            $intro   = self::render(Settings::get("tpl_{$event}_intro", ''), $ctx);
+
+            $html = View::capture('emails/document', [
+                'event'   => $event,
+                'intro'   => $intro,
+                'context' => $ctx,
+                'company' => $company,
+                'footer'  => Settings::get('email_footer_note', ''),
+            ], null);
+
+            Database::insert('notifications', [
+                'channel'        => 'email',
+                'event'          => $event,
+                'recipient'      => $one['value'],
+                'recipient_name' => $one['name'] !== ''
+                                      ? $one['name']
+                                      : ($context['contact_name'] ?? ($context['client_name'] ?? null)),
+                'subject'        => mb_substr($subject, 0, 255),
+                'body'           => $html,
+                'entity_type'    => $context['entity_type'] ?? null,
+                'entity_id'      => $context['entity_id'] ?? null,
+                'client_id'      => $context['client_id'] ?? null,
+                'created_by'     => Auth::id(),
+            ]);
+
+            $queued++;
+        }
+
+        return $queued;
     }
 
-    private static function queueSms(string $event, array $context): true|string
+    /**
+     * Queue the text, once for every number the client should get it on.
+     *
+     * Each one is a billable text, which is the point: the office asked
+     * for the numbers to be told, and a number on the list that is not
+     * texted is the one somebody later says never heard.
+     *
+     * @return int|string recipients queued, or why none were
+     */
+    private static function queueSms(string $event, array $context): int|string
     {
         if (!Settings::bool('sms_enabled')) {
             return 'SMS is not enabled in Settings.';
@@ -207,29 +258,89 @@ class Notifier
             return 'No SMS template set for this event.';
         }
 
-        $phone = normalize_phone((string) ($context['phone'] ?? ''));
-
-        if ($phone === null) {
-            return 'No valid phone number on file for ' . ($context['client_name'] ?? 'this client') . '.';
-        }
+        $to = self::recipients('sms', $event, $context);
 
         // SMS links must be short enough to leave room for the message.
         $smsContext = $context;
         $smsContext['link'] = $context['short_link'] ?? ($context['link'] ?? '');
 
-        Database::insert('notifications', [
-            'channel'        => 'sms',
-            'event'          => $event,
-            'recipient'      => $phone,
-            'recipient_name' => $context['contact_name'] ?? ($context['client_name'] ?? null),
-            'body'           => self::render($template, $smsContext),
-            'entity_type'    => $context['entity_type'] ?? null,
-            'entity_id'      => $context['entity_id'] ?? null,
-            'client_id'      => $context['client_id'] ?? null,
-            'created_by'     => Auth::id(),
-        ]);
+        $queued = 0;
 
-        return true;
+        foreach ($to as $one) {
+            // A number the gateway cannot dial is dropped here rather than
+            // failing three times at the gateway's expense. Normalising is
+            // what decides that, and it is the same test as before.
+            $phone = normalize_phone($one['value']);
+
+            if ($phone === null) {
+                continue;
+            }
+
+            $ctx = $smsContext;
+
+            if ($one['name'] !== '') {
+                $ctx['contact_name'] = self::firstName($one['name']);
+            }
+
+            Database::insert('notifications', [
+                'channel'        => 'sms',
+                'event'          => $event,
+                'recipient'      => $phone,
+                'recipient_name' => $one['name'] !== ''
+                                      ? $one['name']
+                                      : ($context['contact_name'] ?? ($context['client_name'] ?? null)),
+                'body'           => self::render($template, $ctx),
+                'entity_type'    => $context['entity_type'] ?? null,
+                'entity_id'      => $context['entity_id'] ?? null,
+                'client_id'      => $context['client_id'] ?? null,
+                'created_by'     => Auth::id(),
+            ]);
+
+            $queued++;
+        }
+
+        if ($queued === 0) {
+            return 'No valid phone number on file for ' . ($context['client_name'] ?? 'this client') . '.';
+        }
+
+        return $queued;
+    }
+
+    /**
+     * Everybody this message should reach on this channel.
+     *
+     * The address in the context comes first — it is the one on the client
+     * record, the one printed on the document — then every other contact
+     * on file for the same client. Where there is no client behind the
+     * message, which is most of the internal and partner events, the list
+     * is just the one address, and the caller does not have to know the
+     * difference.
+     *
+     * @param  string $channel 'email' or 'sms'
+     * @return array<int,array{value:string,name:string,label:string}>
+     */
+    private static function recipients(string $channel, string $event, array $context): array
+    {
+        $isEmail     = $channel === 'email';
+        $primary     = trim((string) ($context[$isEmail ? 'email' : 'phone'] ?? ''));
+        $primaryName = trim((string) ($context['contact_name'] ?? ($context['client_name'] ?? '')));
+
+        $clientId = (int) ($context['client_id'] ?? 0);
+
+        // A verification code is not copied to the rest of the office.
+        if (in_array($event, self::PRIVATE_EVENTS, true)) {
+            $clientId = 0;
+        }
+
+        // A caller that has already decided who gets it — a reply to one
+        // person, a resend to one address — says so and is obeyed.
+        if (!empty($context['only_primary'])) {
+            $clientId = 0;
+        }
+
+        return $isEmail
+            ? Contacts::emails($clientId, $primary, $primaryName)
+            : Contacts::phones($clientId, $primary, $primaryName);
     }
 
     // -- Sending -------------------------------------------------------
