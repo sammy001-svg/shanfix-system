@@ -961,25 +961,27 @@ fieldset:last-of-type { margin-bottom: 0; }
    column of addresses first; whose each one is sits beside it, quieter. */
 .recipient-list { list-style: none; margin: 0; padding: 0; }
 .recipient-list li {
-  display: flex;
-  align-items: center;
-  gap: 8px;
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  align-items: baseline;
+  column-gap: 8px;
   padding: 6px 0;
   border-bottom: 1px dashed var(--border);
   font-size: 12.5px;
-  min-width: 0;
 }
 .recipient-list li:first-child { padding-top: 0; }
 .recipient-list li:last-child  { border-bottom: 0; padding-bottom: 0; }
-.recipient-list__icon { color: var(--slate-500); display: inline-flex; flex: 0 0 auto; }
+.recipient-list__icon { color: var(--slate-500); display: inline-flex; }
 .recipient-list__icon svg { width: 14px; height: 14px; }
-.recipient-list__value { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* An address is worth more than the name beside it and must not be cut
+   short to make room for one, so the name goes underneath. */
+.recipient-list__value { min-width: 0; overflow-wrap: anywhere; }
 .recipient-list__who {
-  margin-left: auto;
+  grid-column: 2;
   color: var(--slate-500);
   font-size: 11.5px;
-  white-space: nowrap;
-  flex: 0 0 auto;
+  margin-top: 1px;
 }
 
 /* A client's other addresses and numbers, one per line: what it is, the
@@ -1000,15 +1002,22 @@ fieldset:last-of-type { margin-bottom: 0; }
 .contact-row__notify { white-space: nowrap; font-size: 12px; align-items: center; }
 .contact-row__notify .check__text strong { font-weight: 550; }
 
-/* On a narrow screen the line becomes a block: the address on its own row
-   above the two things that describe it, which is the order it is read in. */
+/* On a narrow screen the line becomes a block of four: what it is and the
+   button to drop it, then the address, then the two things that describe
+   it side by side, then whether we send to it. Every cell is placed by
+   name, so the order it is written in is free to change. */
 @media (max-width: 900px) {
   .contact-row {
-    grid-template-columns: 96px minmax(0, 1fr) auto;
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
     row-gap: 6px;
+    padding: 12px 0;
   }
-  .contact-row__value { grid-column: 2 / -1; }
-  .contact-row__notify { grid-column: 2; justify-self: start; }
+  .contact-row__kind   { grid-area: 1 / 1; }
+  .contact-row__del    { grid-area: 1 / 2; justify-self: end; }
+  .contact-row__value  { grid-area: 2 / 1 / auto / -1; }
+  .contact-row__person { grid-area: 3 / 1; }
+  .contact-row__label  { grid-area: 3 / 2; }
+  .contact-row__notify { grid-area: 4 / 1 / auto / -1; }
 }
 
 /* A label that only a screen reader needs: the placeholder says the same

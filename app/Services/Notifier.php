@@ -332,12 +332,6 @@ class Notifier
             $clientId = 0;
         }
 
-        // A caller that has already decided who gets it — a reply to one
-        // person, a resend to one address — says so and is obeyed.
-        if (!empty($context['only_primary'])) {
-            $clientId = 0;
-        }
-
         return $isEmail
             ? Contacts::emails($clientId, $primary, $primaryName)
             : Contacts::phones($clientId, $primary, $primaryName);

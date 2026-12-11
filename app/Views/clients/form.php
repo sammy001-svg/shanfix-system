@@ -185,7 +185,7 @@ $rows = is_array($posted)
                 $notify = !array_key_exists('notify', $row) || !empty($row['notify']);
               ?>
               <div class="contact-row" data-contact>
-                <div class="field">
+                <div class="field contact-row__kind">
                   <label class="label label--sr">Kind</label>
                   <select class="select" data-f="kind" name="contacts[<?= (int) $i ?>][kind]"
                           aria-label="Email address or phone number">
@@ -200,13 +200,13 @@ $rows = is_array($posted)
                          aria-label="Address or number"
                          placeholder="<?= $kind === 'phone' ? '0712 345 678' : 'accounts@client.co.ke' ?>">
                 </div>
-                <div class="field">
+                <div class="field contact-row__person">
                   <label class="label label--sr">Whose it is</label>
                   <input class="input" data-f="person" name="contacts[<?= (int) $i ?>][person]"
                          value="<?= e((string) ($row['person'] ?? '')) ?>" maxlength="140"
                          aria-label="Whose it is" placeholder="Name (optional)">
                 </div>
-                <div class="field">
+                <div class="field contact-row__label">
                   <label class="label label--sr">What it is for</label>
                   <input class="input" data-f="label" name="contacts[<?= (int) $i ?>][label]"
                          value="<?= e((string) ($row['label'] ?? '')) ?>" maxlength="60"
@@ -217,7 +217,7 @@ $rows = is_array($posted)
                          value="1" <?= $notify ? 'checked' : '' ?>>
                   <span class="check__text"><strong>Notify</strong></span>
                 </label>
-                <button class="items-table__del" type="button" data-remove-contact
+                <button class="items-table__del contact-row__del" type="button" data-remove-contact
                         aria-label="Remove this contact"><?= icon('trash') ?></button>
               </div>
             <?php endforeach; ?>
@@ -309,7 +309,7 @@ $rows = is_array($posted)
 <!-- Blank contact row, cloned when "Add another" is pressed -->
 <template id="contact-row-template">
   <div class="contact-row" data-contact>
-    <div class="field">
+    <div class="field contact-row__kind">
       <label class="label label--sr">Kind</label>
       <select class="select" data-f="kind" aria-label="Email address or phone number">
         <option value="email" selected>Email</option>
@@ -321,12 +321,12 @@ $rows = is_array($posted)
       <input class="input" data-f="value" maxlength="160" aria-label="Address or number"
              placeholder="accounts@client.co.ke">
     </div>
-    <div class="field">
+    <div class="field contact-row__person">
       <label class="label label--sr">Whose it is</label>
       <input class="input" data-f="person" maxlength="140" aria-label="Whose it is"
              placeholder="Name (optional)">
     </div>
-    <div class="field">
+    <div class="field contact-row__label">
       <label class="label label--sr">What it is for</label>
       <input class="input" data-f="label" maxlength="60" aria-label="What it is for"
              placeholder="Accounts, Stores…">
@@ -335,7 +335,7 @@ $rows = is_array($posted)
       <input type="checkbox" data-f="notify" value="1" checked>
       <span class="check__text"><strong>Notify</strong></span>
     </label>
-    <button class="items-table__del" type="button" data-remove-contact
+    <button class="items-table__del contact-row__del" type="button" data-remove-contact
             aria-label="Remove this contact"><?= icon('trash') ?></button>
   </div>
 </template>

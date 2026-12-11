@@ -129,7 +129,6 @@ BAD_BEFORE=$(q "SELECT COUNT(*) FROM client_contacts WHERE client_id=$CID;")
 T=$(tok "/clients/$CID/edit")
 BADPOST=$(post "/clients/$CID" \
   --data-urlencode "_token=$T" \
-
   --data-urlencode "client_type=company" \
   --data-urlencode "name=$NAME" \
   --data-urlencode "email=$EMAIL" \
@@ -165,7 +164,6 @@ echo "=== 5. Editing the list: one off, one muted ==="
 T=$(tok "/clients/$CID/edit")
 EDIT=$(post "/clients/$CID" \
   --data-urlencode "_token=$T" \
-
   --data-urlencode "client_type=company" \
   --data-urlencode "name=$NAME" \
   --data-urlencode "contact_person=Alice Kamau" \
