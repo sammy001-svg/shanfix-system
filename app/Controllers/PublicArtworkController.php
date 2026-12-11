@@ -25,11 +25,7 @@ class PublicArtworkController extends Controller
         $artwork = $this->findByToken((string) $request->param('token'));
 
         if (empty($artwork['viewed_at'])) {
-            Database::update(
-                'artwork_requests',
-                ['viewed_at' => date('Y-m-d H:i:s')],
-                ['id' => $artwork['id']]
-            );
+            $this->noteOpened('artwork_requests', 'viewed_at', $artwork['id']);
         }
 
         $proof = ArtworkFlow::latestProof((int) $artwork['id']);

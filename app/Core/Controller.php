@@ -42,6 +42,46 @@ abstract class Controller
     }
 
     /**
+     * Note that somebody opened something on a share link, the first time.
+     *
+     * Every public link records that the client looked: a statement, an
+     * invoice, a proof, an artwork. It is worth knowing — "they have not
+     * opened it" is a different conversation from "they have seen it and
+     * not paid" — but it is bookkeeping, and the page is not for us.
+     *
+     * So the write is wrapped. A client who cannot read the invoice they
+     * were sent is a client who cannot pay it; us not knowing they read it
+     * is a gap in a report. Whatever stopped it goes to the log.
+     *
+     * The failure this is written against is a real one. These columns
+     * arrived in migrations, so a deployment running ahead of its
+     * migrations answered every share link with a 500 — the page rendered
+     * perfectly and one bookkeeping line threw before it was reached.
+     *
+     * @param string $table  the row's table
+     * @param string $column the timestamp column to stamp
+     * @param mixed  $id     primary key of the row
+     * @return string|null   the timestamp written, or null if it was not
+     */
+    protected function noteOpened(string $table, string $column, mixed $id): ?string
+    {
+        $now = date('Y-m-d H:i:s');
+
+        try {
+            Database::update($table, [$column => $now], ['id' => $id]);
+
+            return $now;
+        } catch (\Throwable $e) {
+            Logger::warning(
+                'Could not record that a share link was opened: ' . $e->getMessage(),
+                ['table' => $table, 'column' => $column, 'id' => $id]
+            );
+
+            return null;
+        }
+    }
+
+    /**
      * Build a LIMIT/OFFSET pager.
      *
      * @return array{page:int, perPage:int, offset:int, total:int, pages:int}

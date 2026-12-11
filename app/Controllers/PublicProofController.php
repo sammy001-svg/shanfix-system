@@ -30,8 +30,8 @@ class PublicProofController extends Controller
 
         // Record the first open, so the team can see it landed.
         if (empty($proof['viewed_at'])) {
-            Database::update('job_files', ['viewed_at' => date('Y-m-d H:i:s')], ['id' => $proof['id']]);
-            $proof['viewed_at'] = date('Y-m-d H:i:s');
+            $proof['viewed_at'] = $this->noteOpened('job_files', 'viewed_at', $proof['id'])
+                                  ?? date('Y-m-d H:i:s');
         }
 
         $this->view('public/proof', [

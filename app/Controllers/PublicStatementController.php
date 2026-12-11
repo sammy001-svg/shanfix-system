@@ -22,14 +22,10 @@ class PublicStatementController extends Controller
     {
         $client = $this->findByToken((string) $request->param('token'));
 
-        // First open only — this records that the client saw it, which is a
-        // different fact from us having sent it.
+        // Bookkeeping, and never a reason the client cannot read their
+        // statement — see Controller::noteOpened().
         if (empty($client['statement_viewed_at'])) {
-            Database::update(
-                'clients',
-                ['statement_viewed_at' => date('Y-m-d H:i:s')],
-                ['id' => $client['id']]
-            );
+            $this->noteOpened('clients', 'statement_viewed_at', $client['id']);
         }
 
         $this->view('clients/statement', [

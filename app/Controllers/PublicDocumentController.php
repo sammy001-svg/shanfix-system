@@ -72,7 +72,7 @@ class PublicDocumentController extends Controller
 
         // Record the first open so the team can see the client received it.
         if (empty($doc['viewed_at'])) {
-            Database::update('documents', ['viewed_at' => date('Y-m-d H:i:s')], ['id' => $doc['id']]);
+            $this->noteOpened('documents', 'viewed_at', $doc['id']);
         }
 
         $this->view('public/document', [

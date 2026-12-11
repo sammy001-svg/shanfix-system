@@ -2,6 +2,7 @@
 namespace App\Services;
 
 use App\Core\Database;
+use App\Core\Logger;
 
 /**
  * Every address and number a client should be reached on.
@@ -42,7 +43,7 @@ class Contacts
             return [];
         }
 
-        return Database::all(
+        return self::read(
             "SELECT * FROM client_contacts
               WHERE client_id = :c
            ORDER BY FIELD(kind,'email','phone'), sort, id",
@@ -61,7 +62,7 @@ class Contacts
             return [];
         }
 
-        return Database::all(
+        return self::read(
             'SELECT * FROM client_contacts
               WHERE client_id = :c AND kind = :k
            ORDER BY sort, id',
@@ -163,7 +164,7 @@ class Contacts
             return [];
         }
 
-        $rows = Database::all(
+        $rows = self::read(
             'SELECT value, person, label FROM client_contacts
               WHERE client_id = :c AND kind = :k AND notify = 1
            ORDER BY sort, id',
@@ -302,6 +303,22 @@ class Contacts
             return;
         }
 
+        // A deployment can land before its migration runs; this codebase
+        // already expects that (see ClientNotifier::unreadCount). Saving a
+        // client who has no extra contacts must not fail because of it —
+        // but contacts somebody actually typed must not vanish in silence
+        // either, so that case is still allowed to fail loudly.
+        if (!self::available()) {
+            if ($rows !== []) {
+                throw new \RuntimeException(
+                    'Extra contacts cannot be saved yet: the client_contacts table is missing. '
+                    . 'Run the pending database migrations.'
+                );
+            }
+
+            return;
+        }
+
         $keep = [];
 
         foreach ($rows as $row) {
@@ -373,6 +390,45 @@ class Contacts
     }
 
     // -- Internals -----------------------------------------------------
+
+    /**
+     * Run a read, and treat a missing table as an empty list.
+     *
+     * Only a missing table — 42S02. Anything else is a fault in the query
+     * or the database and is left to surface, because a bug that returns
+     * "this client has no other contacts" is a bug nobody ever finds.
+     *
+     * @return array<int,array<string,mixed>>
+     */
+    private static function read(string $sql, array $params): array
+    {
+        try {
+            return Database::all($sql, $params);
+        } catch (\PDOException $e) {
+            if (($e->getCode() !== '42S02') && !str_contains($e->getMessage(), 'client_contacts')) {
+                throw $e;
+            }
+
+            Logger::warning(
+                'client_contacts is not there yet — falling back to the address on the client record. '
+                . 'Run the pending database migrations.'
+            );
+
+            return [];
+        }
+    }
+
+    /** Whether the contacts table exists to be written to. */
+    private static function available(): bool
+    {
+        try {
+            Database::scalar('SELECT 1 FROM client_contacts LIMIT 1', [], null);
+
+            return true;
+        } catch (\PDOException) {
+            return false;
+        }
+    }
 
     /**
      * What makes two numbers the same number: their last nine digits.

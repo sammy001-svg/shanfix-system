@@ -263,6 +263,74 @@ eq "statement emailed twice" "$(q "SELECT COUNT(*) FROM notifications WHERE clie
 eq "statement texted twice"  "$(q "SELECT COUNT(*) FROM notifications WHERE client_id=$CID AND event='statement_sent' AND channel='sms';")" "2"
 
 echo ""
+echo "=== 7b. The link the client actually opens ==="
+#
+# A client opens their statement with no login, on a token. That page died
+# with a 500 on a deployment whose migrations had not been run: it renders
+# fine, and the one line that stamps "they have seen it" threw before it
+# was reached. The stamp is bookkeeping; the statement is the point.
+T=$(tok "/clients/$CID/statement")
+STOKEN=$(q "SELECT public_token FROM clients WHERE id=$CID;")
+eq "a token was minted" "$(echo -n "$STOKEN" | grep -cE '^[a-f0-9]{48}$')" "1"
+
+# No cookie jar at all — this is the client, not us.
+SPAGE=$(curl -s "$BASE/statement/$STOKEN")
+eq  "opens with no login"      "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/statement/$STOKEN")" "200"
+has "and it is their statement" "$SPAGE" "$NAME"
+has "with the invoice on it"    "$SPAGE" "INV-"
+if echo "$SPAGE" | grep -qi "sidebar__nav\|Audit Trail\|Back to client"; then
+  bad "no staff controls leaked" "leaked" "clean"; else ok "no staff controls leaked" "clean"; fi
+
+eq "the short link works too" "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/s/${STOKEN:0:10}")" "200"
+eq "a made-up token is a 404"  "$(curl -s -o /dev/null -w '%{http_code}' "$BASE/statement/$(printf 'c%.0s' {1..48})")" "404"
+
+# The stamp is recorded when it can be.
+q "UPDATE clients SET statement_viewed_at=NULL WHERE id=$CID;"
+curl -s -o /dev/null "$BASE/statement/$STOKEN"
+eq "it records that they looked" "$(q "SELECT IF(statement_viewed_at IS NOT NULL,'yes','no') FROM clients WHERE id=$CID;")" "yes"
+
+# And when it cannot, the client still gets to read what they were sent.
+# This is the production failure, reproduced: the column is put out of
+# reach exactly as an un-run migration would leave it.
+q "UPDATE clients SET statement_viewed_at=NULL WHERE id=$CID;
+   ALTER TABLE clients CHANGE COLUMN statement_viewed_at statement_viewed_at_bak DATETIME NULL;"
+SBROKE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/statement/$STOKEN")
+DOCTOK=$(q "SELECT public_token FROM documents WHERE id=$INV;")
+q "ALTER TABLE clients CHANGE COLUMN statement_viewed_at_bak statement_viewed_at DATETIME NULL;"
+eq "unstampable statement still opens" "$SBROKE" "200"
+
+# The shared invoice carries the same stamp, so it carried the same fault.
+q "UPDATE documents SET viewed_at=NULL WHERE id=$INV;
+   ALTER TABLE documents CHANGE COLUMN viewed_at viewed_at_bak DATETIME NULL;"
+IBROKE=$(curl -s -o /dev/null -w '%{http_code}' "$BASE/view/$DOCTOK")
+q "ALTER TABLE documents CHANGE COLUMN viewed_at_bak viewed_at DATETIME NULL;"
+eq "unstampable invoice still opens"   "$IBROKE" "200"
+
+echo ""
+echo "=== 7c. A deployment that lands before its migration ==="
+#
+# The contact list is read on the client pages and on every send. If the
+# table is not there yet, those must fall back to the address on the client
+# record rather than taking the clients module down.
+q "RENAME TABLE client_contacts TO client_contacts_bak;"
+NOTBL_LIST=$(code /clients)
+NOTBL_SHOW=$(code "/clients/$CID")
+NOTBL_EDIT=$(code "/clients/$CID/edit")
+NOTBL_INV=$(code "/invoices/$INV")
+q "DELETE FROM notifications WHERE client_id=$CID;"
+T=$(tok "/invoices/$INV")
+post "/documents/$INV/send" --data-urlencode "_token=$T" --data-urlencode "channels[]=email" > /dev/null
+NOTBL_SENT=$(q "SELECT GROUP_CONCAT(recipient) FROM notifications WHERE entity_id=$INV AND channel='email';")
+q "RENAME TABLE client_contacts_bak TO client_contacts;"
+
+eq "client list stays up"       "$NOTBL_LIST" "200"
+eq "client profile stays up"    "$NOTBL_SHOW" "200"
+eq "the form stays up"          "$NOTBL_EDIT" "200"
+eq "the invoice stays up"       "$NOTBL_INV"  "200"
+eq "and it still reaches them"  "$NOTBL_SENT" "$EMAIL"
+eq "the contacts came back"     "$(q "SELECT COUNT(*) FROM client_contacts WHERE client_id=$CID;")" "3"
+
+echo ""
 echo "=== 8. A verification code goes to one place only ==="
 q "DELETE FROM notifications WHERE client_id=$CID;"
 $PHP -r '
